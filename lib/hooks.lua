@@ -890,15 +890,19 @@ end
 
 HNDS.strip_other_stickers = hnds_strip_other_stickers
 
+-- The game skips a debuffed Joker's removal code; these need it to run regardless.
+local HNDS_CLEANUP_WHEN_DEBUFFED = {
+    j_hnds_bizarre_joker = true,
+    j_hnds_headless_joker = true,
+    j_hnds_fun_police = true,
+}
+
 if Card and Card.remove_from_deck then
     local remove_from_deck_ref = Card.remove_from_deck
     function Card:remove_from_deck(from_debuff, ...)
         if not from_debuff and self.debuff and not self.added_to_deck then
             local center = self.config and self.config.center
-            if center and center.remove_from_deck
-                and (center.key == 'j_hnds_bizarre_joker' or center.key == 'j_hnds_headless_joker'
-                    or center.key == 'j_hnds_fun_police')
-            then
+            if center and center.remove_from_deck and HNDS_CLEANUP_WHEN_DEBUFFED[center.key] then
                 center:remove_from_deck(self, from_debuff)
             end
         end

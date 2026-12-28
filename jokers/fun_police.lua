@@ -106,7 +106,13 @@ local function fp_safe_slots(area)
     return math.max(FP_SLOTS, fp_live_limit(area) - reserved)
 end
 
+-- Whether each Joker was in a debuffed slot at the last refresh.
 local fp_previous_membership = setmetatable({}, { __mode = 'k' })
+
+local function fp_cap(round, field, maximum)
+    local value = maximum and tonumber(round[field])
+    if value and value > maximum then round[field] = maximum end
+end
 
 local function fp_refresh()
     if not (G and G.jokers and G.jokers.cards and SMODS and SMODS.recalc_debuff) then return end
@@ -115,30 +121,20 @@ local function fp_refresh()
     if HNDS._fp_refreshing then return end
     HNDS._fp_refreshing = true
 
-    local round = G.GAME and G.GAME.current_round
-    local hands_before = round and tonumber(round.hands_left)
-    local discards_before = round and tonumber(round.discards_left)
+    -- Re-enabled Jokers must not refund hands or discards mid-round.
+    local round = G.GAME.current_round or {}
+    local hands_before = tonumber(round.hands_left)
+    local discards_before = tonumber(round.discards_left)
     local ok, err = pcall(function()
         local safe_slots = fp_safe_slots(G.jokers)
         for index, joker in ipairs(G.jokers.cards) do
-
             local reserved = index > safe_slots
-            if fp_previous_membership[joker] == nil
-                or fp_previous_membership[joker] ~= reserved then
+            if fp_previous_membership[joker] ~= reserved then
                 fp_previous_membership[joker] = reserved
                 SMODS.recalc_debuff(joker)
             end
-
-            if round then
-                if hands_before and tonumber(round.hands_left)
-                    and round.hands_left > hands_before then
-                    round.hands_left = hands_before
-                end
-                if discards_before and tonumber(round.discards_left)
-                    and round.discards_left > discards_before then
-                    round.discards_left = discards_before
-                end
-            end
+            fp_cap(round, 'hands_left', hands_before)
+            fp_cap(round, 'discards_left', discards_before)
         end
     end)
     HNDS._fp_refreshing = false
@@ -176,15 +172,23 @@ SMODS.current_mod.set_debuff = function(card)
     end
 end
 
-local function fp_sync_slots(card)
-    if not (card and G and G.jokers and G.jokers.config and card.ability) then return end
-    local desired = card.area == G.jokers and FP_SLOTS or 0
-    local current = tonumber(card.ability.hnds_fun_police_slots_applied) or 0
-    if desired ~= current then
-        G.jokers:change_size(desired - current)
-        card.ability.hnds_fun_police_slots_applied = desired
-        fp_refresh()
+local function fp_applied_slots(card)
+    return card.ability and tonumber(card.ability.hnds_fun_police_slots_applied) or 0
+end
+
+local function fp_set_slots(card, slots)
+    if G.jokers and G.jokers.config then
+        G.jokers:change_size(slots - fp_applied_slots(card))
     end
+    card.ability.hnds_fun_police_slots_applied = slots
+end
+
+local function fp_sync_slots(card)
+    if not (card and card.ability and G and G.jokers and G.jokers.config) then return end
+    local desired = card.area == G.jokers and FP_SLOTS or 0
+    if desired == fp_applied_slots(card) then return end
+    fp_set_slots(card, desired)
+    fp_refresh()
 end
 
 local function fp_clear_debuff(card)
@@ -212,6 +216,29 @@ local function fp_destroy_reserve(card)
     end
 end
 
+-- True when the Joker order, count or limit differs from the last scan.
+local function fp_area_changed(area)
+    local cards = area.cards
+    local previous = area.hnds_fp_order
+    if not previous then
+        previous = setmetatable({}, { __mode = 'v' })
+        area.hnds_fp_order = previous
+    end
+    local count = area.hnds_fp_count or 0
+    local limit = fp_live_limit(area)
+    local changed = count ~= #cards or area.hnds_fp_limit ~= limit
+    for i, joker in ipairs(cards) do
+        if previous[i] ~= joker then
+            previous[i] = joker
+            changed = true
+        end
+    end
+    for i = #cards + 1, count do previous[i] = nil end
+    area.hnds_fp_count = #cards
+    area.hnds_fp_limit = limit
+    return changed
+end
+
 SMODS.Joker {
     unlock_condition = { type = 'hnds_joker_unlock', key = 'fun_police' },
     locked_loc_vars = function(self)
@@ -236,17 +263,12 @@ SMODS.Joker {
         fp_sync_slots(card)
     end,
     remove_from_deck = function(self, card, from_debuff)
-
         if from_debuff then return end
         -- No slots applied means this loss was already handled (or never counted);
         -- running again would destroy Jokers in normal slots.
-        local applied = card.ability and tonumber(card.ability.hnds_fun_police_slots_applied) or 0
-        if applied == 0 then return end
+        if fp_applied_slots(card) == 0 then return end
         fp_destroy_reserve(card)
-        if G and G.jokers and G.jokers.config then
-            G.jokers:change_size(-applied)
-        end
-        if card.ability then card.ability.hnds_fun_police_slots_applied = 0 end
+        fp_set_slots(card, 0)
         fp_refresh_after_removal()
     end,
     update = function(self, card)
@@ -258,25 +280,7 @@ SMODS.Joker {
         local now = G.TIMERS.REAL
         if area.hnds_fp_scan_time == now then return end
         area.hnds_fp_scan_time = now
-        local cards = area.cards
-        local previous = area.hnds_fp_order
-        if not previous then
-            previous = setmetatable({}, { __mode = 'v' })
-            area.hnds_fp_order = previous
-        end
-        local count = area.hnds_fp_count or 0
-        local limit = fp_live_limit(area)
-        local changed = count ~= #cards or area.hnds_fp_limit ~= limit
-        for i, joker in ipairs(cards) do
-            if previous[i] ~= joker then
-                previous[i] = joker
-                changed = true
-            end
-        end
-        for i = #cards + 1, count do previous[i] = nil end
-        area.hnds_fp_count = #cards
-        area.hnds_fp_limit = limit
-        if changed then fp_refresh() end
+        if fp_area_changed(area) then fp_refresh() end
     end,
     attributes = { 'debuff', 'destroy' },
 }
