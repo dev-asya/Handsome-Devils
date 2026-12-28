@@ -896,7 +896,8 @@ if Card and Card.remove_from_deck then
         if not from_debuff and self.debuff and not self.added_to_deck then
             local center = self.config and self.config.center
             if center and center.remove_from_deck
-                and (center.key == 'j_hnds_bizarre_joker' or center.key == 'j_hnds_headless_joker')
+                and (center.key == 'j_hnds_bizarre_joker' or center.key == 'j_hnds_headless_joker'
+                    or center.key == 'j_hnds_fun_police')
             then
                 center:remove_from_deck(self, from_debuff)
             end

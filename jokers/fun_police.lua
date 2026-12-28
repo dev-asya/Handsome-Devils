@@ -187,6 +187,17 @@ local function fp_sync_slots(card)
     end
 end
 
+local function fp_clear_debuff(card)
+    if not card.debuff then return end
+    card:set_debuff(false)
+    -- Expired puzzle pieces are meant to stay debuffed.
+    if not card.debuff or (HNDS.is_billy_piece and HNDS.is_billy_piece(card)) then return end
+    -- Another mod's set_debuff kept the debuff, so clear it directly.
+    card.debuff = false
+    card.debuffed_by_blind = false
+    if not card.added_to_deck then card:add_to_deck(true) end
+end
+
 local function fp_destroy_reserve(card)
     if not (G and G.jokers and G.jokers.cards) then return end
     local cards = G.jokers.cards
@@ -227,8 +238,11 @@ SMODS.Joker {
     remove_from_deck = function(self, card, from_debuff)
 
         if from_debuff then return end
-        fp_destroy_reserve(card)
+        -- No slots applied means this loss was already handled (or never counted);
+        -- running again would destroy Jokers in normal slots.
         local applied = card.ability and tonumber(card.ability.hnds_fun_police_slots_applied) or 0
+        if applied == 0 then return end
+        fp_destroy_reserve(card)
         if G and G.jokers and G.jokers.config then
             G.jokers:change_size(-applied)
         end
@@ -238,7 +252,7 @@ SMODS.Joker {
     update = function(self, card)
         local area = G.jokers
         if not (area and area.cards and card.area == area) then return end
-        if card.debuff then card:set_debuff(false) end
+        fp_clear_debuff(card)
         fp_sync_slots(card)
 
         local now = G.TIMERS.REAL
