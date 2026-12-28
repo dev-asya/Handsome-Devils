@@ -85,6 +85,17 @@ local function fp_is(card)
         and card.config.center.key == 'j_hnds_fun_police'
 end
 
+-- SMODS only refreshes card_limit when the area updates (and not at all while a
+-- consumable is resolving), so work out the current limit from its parts.
+local function fp_live_limit(area)
+    local limits = area.config.card_limits
+    if type(limits) ~= 'table' or not area.count_property then
+        return tonumber(area.config.card_limit) or 0
+    end
+    return (limits.base or 0) + (limits.mod or 0)
+        + area:count_property('card_limit') - area:count_property('extra_slots_used')
+end
+
 local function fp_safe_slots(area)
     if #area.cards <= FP_SLOTS then return math.huge end
     local reserved = 0
@@ -92,7 +103,7 @@ local function fp_safe_slots(area)
         if fp_is(joker) then reserved = reserved + FP_SLOTS end
     end
     if reserved == 0 then return math.huge end
-    return math.max(FP_SLOTS, (tonumber(area.config.card_limit) or 0) - reserved)
+    return math.max(FP_SLOTS, fp_live_limit(area) - reserved)
 end
 
 local fp_previous_membership = setmetatable({}, { __mode = 'k' })
@@ -170,7 +181,7 @@ local function fp_sync_slots(card)
     local desired = card.area == G.jokers and FP_SLOTS or 0
     local current = tonumber(card.ability.hnds_fun_police_slots_applied) or 0
     if desired ~= current then
-        G.jokers.config.card_limit = math.max(0, G.jokers.config.card_limit + desired - current)
+        G.jokers:change_size(desired - current)
         card.ability.hnds_fun_police_slots_applied = desired
         fp_refresh()
     end
@@ -219,7 +230,7 @@ SMODS.Joker {
         fp_destroy_reserve(card)
         local applied = card.ability and tonumber(card.ability.hnds_fun_police_slots_applied) or 0
         if G and G.jokers and G.jokers.config then
-            G.jokers.config.card_limit = math.max(0, G.jokers.config.card_limit - applied)
+            G.jokers:change_size(-applied)
         end
         if card.ability then card.ability.hnds_fun_police_slots_applied = 0 end
         fp_refresh_after_removal()
@@ -240,7 +251,7 @@ SMODS.Joker {
             area.hnds_fp_order = previous
         end
         local count = area.hnds_fp_count or 0
-        local limit = area.config.card_limit
+        local limit = fp_live_limit(area)
         local changed = count ~= #cards or area.hnds_fp_limit ~= limit
         for i, joker in ipairs(cards) do
             if previous[i] ~= joker then
